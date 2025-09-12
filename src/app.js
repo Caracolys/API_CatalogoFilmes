@@ -40,7 +40,7 @@ app.get('/api/produtos/:id', (req, res) => {
   }
 });
 
-// Rota POST para criar um novo produto
+// Rota POST para criar um novo produto!
 app.post('/api/produtos', (req, res) => {
   const { nome, preco } = req.body;
 
