@@ -1,35 +1,94 @@
-const express = require('express'); // importando o framework express
-const app = express(); // criando a variável const app que é a nossa aplicação
-const PORT = 3000; // onde o nosso app vai abrir
+// ----------------------------
+// APS2 - BackEnd
+// Aluna: Carolina Quintana
+// Tema: Otimização de Performance e Tokenização (Autenticação JWT)
+// ----------------------------
 
-// Middleware (ajudante do exmpress) para processar requisições com corpo em JSON.
+const express = require('express');
+const compression = require('compression'); // (1) IMPORTAÇÃO ADICIONADA: middleware de compressão gzip
+const jwt = require('jsonwebtoken'); // (2) IMPORTAÇÃO ADICIONADA: para gerar e validar tokens JWT
+const app = express();
+const PORT = 3000;
+const SECRET = 'segredo_super_secreto'; // chave usada para assinar os tokens JWT
+
 app.use(express.json());
+app.use(compression()); // (3) MIDDLEWARE ADICIONADO: ativa compressão Gzip em todas as respostas
 
-// Nosso "banco de dados" em memória para simular dados.
+// ----------------------------
+// (4) IMPLEMENTAÇÃO DE CACHE SIMPLES EM MEMÓRIA
+// ----------------------------
+let cache = {};
+function cacheMiddleware(req, res, next) {
+  const key = req.originalUrl;
+  if (cache[key]) {
+    console.log('🟢 Resposta vinda do cache!');
+    return res.json(cache[key]);
+  }
+  res.sendResponse = res.json;
+  res.json = (body) => {
+    cache[key] = body;
+    res.sendResponse(body);
+  };
+  next();
+}
+
+// ----------------------------
+// Banco de dados em memória
+// ----------------------------
 let produtos = [
   { id: 1, nome: 'Teclado Mecânico', preco: 450.00 },
   { id: 2, nome: 'Mouse Gamer', preco: 150.00 },
   { id: 3, nome: 'Monitor UltraWide', preco: 1200.00 }
 ];
-let nextId = 4; // Para gerar IDs únicos para novos produtos
+let nextId = 4;
 
-// Rota GET para a URL raiz
+// ----------------------------
+// (5) ROTA DE LOGIN: GERA TOKEN JWT
+// ----------------------------
+app.post('/login', (req, res) => {
+  const { usuario, senha } = req.body;
+  if (usuario === 'admin' && senha === '123') {
+    const token = jwt.sign({ usuario }, SECRET, { expiresIn: '1h' });
+    res.json({ message: 'Login bem-sucedido', token });
+  } else {
+    res.status(401).json({ message: 'Credenciais inválidas' });
+  }
+});
+
+// ----------------------------
+// (6) MIDDLEWARE DE AUTENTICAÇÃO
+// ----------------------------
+function autenticarToken(req, res, next) {
+  const authHeader = req.headers['authorization'];
+  const token = authHeader && authHeader.split(' ')[1];
+  if (!token) return res.status(401).json({ message: 'Token não fornecido' });
+
+  jwt.verify(token, SECRET, (err, user) => {
+    if (err) return res.status(403).json({ message: 'Token inválido ou expirado' });
+    req.user = user;
+    next();
+  });
+}
+
+// ----------------------------
+// Rotas básicas
+// ----------------------------
 app.get('/', (req, res) => {
-  res.send('Bem-vinda à nossa primeira API Back-End com Express!');
+  res.send('Bem-vinda à nossa API com Otimização e Tokenização!');
 });
 
-// Rota GET para a URL '/sobre'
 app.get('/sobre', (req, res) => {
-  res.send('Esta é a página "Sobre".');
+  res.send('API desenvolvida para demonstrar compressão, cache e autenticação JWT.');
 });
 
-// Rota GET para listar todos os produtos
-app.get('/api/produtos', (req, res) => {
+// ----------------------------
+// Rotas de produtos
+// ----------------------------
+app.get('/api/produtos', cacheMiddleware, (req, res) => { // (7) CACHE aplicado nesta rota
   res.json(produtos);
 });
 
-// Rota GET para buscar um produto específico por ID
-app.get('/api/produtos/:id', (req, res) => {
+app.get('/api/produtos/:id', autenticarToken, (req, res) => { // (8) ROTA PROTEGIDA por token
   const idProduto = parseInt(req.params.id);
   const produtoEncontrado = produtos.find(p => p.id === idProduto);
 
@@ -40,8 +99,7 @@ app.get('/api/produtos/:id', (req, res) => {
   }
 });
 
-// Rota POST para criar um novo produto!
-app.post('/api/produtos', (req, res) => {
+app.post('/api/produtos', autenticarToken, (req, res) => { // (9) ROTA PROTEGIDA
   const { nome, preco } = req.body;
 
   if (!nome || preco === undefined) {
@@ -58,8 +116,7 @@ app.post('/api/produtos', (req, res) => {
   res.status(201).json(novoProduto);
 });
 
-// Rota PUT para atualizar um produto existente por ID
-app.put('/api/produtos/:id', (req, res) => {
+app.put('/api/produtos/:id', autenticarToken, (req, res) => {
   const id = parseInt(req.params.id);
   const produtoIndex = produtos.findIndex(p => p.id === id);
 
@@ -67,7 +124,7 @@ app.put('/api/produtos/:id', (req, res) => {
     const { nome, preco } = req.body;
 
     if (!nome && preco === undefined) {
-      return res.status(400).json({ message: 'Pelo menos um campo (nome ou preco) deve ser fornecido para atualização.' });
+      return res.status(400).json({ message: 'Pelo menos um campo deve ser fornecido.' });
     }
 
     produtos[produtoIndex] = {
@@ -78,26 +135,26 @@ app.put('/api/produtos/:id', (req, res) => {
 
     res.json(produtos[produtoIndex]);
   } else {
-    res.status(404).json({ message: 'Produto não encontrado para atualização.' });
+    res.status(404).json({ message: 'Produto não encontrado.' });
   }
 });
 
-// Rota DELETE para excluir um produto por ID
-app.delete('/api/produtos/:id', (req, res) => {
+app.delete('/api/produtos/:id', autenticarToken, (req, res) => {
   const id = parseInt(req.params.id);
   const initialLength = produtos.length;
-
   produtos = produtos.filter(p => p.id !== id);
 
   if (produtos.length < initialLength) {
     res.status(204).send();
   } else {
-    res.status(404).json({ message: 'Produto não encontrado para exclusão.' });
+    res.status(404).json({ message: 'Produto não encontrado.' });
   }
 });
 
-// Inicia o servidor
+// ----------------------------
+// Servidor ativo
+// ----------------------------
 app.listen(PORT, () => {
   console.log(`Servidor rodando em http://localhost:${PORT}`);
-  console.log('Para parar o servidor, pressione Ctrl+C no terminal.');
+  console.log('Otimização ativa: Compressão Gzip + Cache em memória');
 });
